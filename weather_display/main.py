@@ -133,6 +133,9 @@ class WeatherDisplayApp:
                                              allowing it to be cancelled on shutdown.
     """
 
+    _displayed_date: str | None = None
+    _next_forecast_refresh: float = 0
+
     def __init__(self, headless: bool = False):
         """
         Initializes the Weather Display application.
@@ -457,14 +460,7 @@ class WeatherDisplayApp:
         logger.debug("IMS weather update loop finished.")
 
     def _forecast_update_loop(self):
-        """
-        Background thread loop for periodically fetching IMS city forecast data.
-
-        Runs continuously while `self.running` is True. Waits for the configured
-        IMS forecast update interval, then calls `_update_forecast_data()` to
-        fetch and process current city analysis and forecast. Handles the
-        `self.running` flag check during sleep for quick shutdown.
-        """
+        """Check for failed startup, scheduled or reconnect fetches every ten minutes."""
         if not self.ims_forecast:
             logger.error("IMS forecast update loop started but client is not initialized. Loop exiting.")
             return
@@ -472,15 +468,16 @@ class WeatherDisplayApp:
         logger.debug("IMS forecast update loop started.")
         # Initial update handled by start()
         while self.running:
-            interval_seconds = config.IMS_FORECAST_UPDATE_INTERVAL_MINUTES * 60
-            logger.debug(f"IMS forecast loop: Sleeping for {interval_seconds} seconds until next update.")
-
-            if not self._sleep_until_stop(int(interval_seconds)):
+            retry_seconds = min(10, config.IMS_FORECAST_UPDATE_INTERVAL_MINUTES) * 60
+            with self._status_lock:
+                remaining = self._next_forecast_refresh - time.monotonic()
+            delay = min(retry_seconds, remaining) if remaining > 0 else retry_seconds
+            if not self._sleep_until_stop(delay):
                 break
-
-            # Perform the actual forecast data update
-            logger.debug("IMS forecast loop: Interval finished, calling _update_forecast_data().")
-            self._update_forecast_data()
+            with self._status_lock:
+                due = time.monotonic() >= self._next_forecast_refresh
+            if due:
+                self._update_forecast_data()
 
         logger.debug("IMS forecast update loop finished.")
 
@@ -552,6 +549,10 @@ class WeatherDisplayApp:
                 self._current_api_status = status
             else:
                 self._forecast_api_status = status
+                self._next_forecast_refresh = (
+                    time.monotonic() + config.IMS_FORECAST_UPDATE_INTERVAL_MINUTES * 60
+                    if status in {"ok", "mock"} else 0
+                )
 
     def _combined_api_status(self) -> str | None:
         priority = {None: 0, "ok": 1, "mock": 2, "offline": 3, "error": 4}
@@ -597,6 +598,9 @@ class WeatherDisplayApp:
                 # Update the GUI labels directly (safe because this runs on the main thread)
                 self.app_window.update_time(time_str)
                 self.app_window.update_date(date_str)
+                if self._displayed_date is not None and self._displayed_date != date_str and self.ims_forecast:
+                    self.app_window.update_forecast({"data": self.ims_forecast.cached_forecast()})
+                self._displayed_date = date_str
 
                 # Schedule the next call to this method
                 interval_ms = config.UPDATE_INTERVAL_SECONDS * 1000

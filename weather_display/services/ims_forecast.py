@@ -201,6 +201,11 @@ class IMSCityForecast:
             "cache_timestamp": payload_result["cache_timestamp"],
         }
 
+    def cached_forecast(self) -> list[dict[str, Any]]:
+        """Rebuild today's rows without fetching or changing service status."""
+        payload = self._get_mock_payload() if config.USE_MOCK_DATA else self.cache.payload
+        return self.parse_forecast(payload) if payload else []
+
     def parse_forecast(
         self,
         payload: dict[str, Any],

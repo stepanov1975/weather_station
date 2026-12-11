@@ -31,23 +31,8 @@ logger = logging.getLogger(__name__)
 # Note: Basic logging configuration should ideally happen once in the main entry point.
 
 
-def check_internet_connection(host: str = "8.8.8.8", port: int = 53, timeout: int = 3) -> bool:
-    """
-    Checks for a basic internet connection by attempting a socket connection.
-
-    Tries to establish a TCP connection to a known reliable host (like Google's
-    public DNS server 8.8.8.8) on a standard port (like DNS port 53). This is
-    a lightweight way to quickly assess if network connectivity likely exists.
-
-    Args:
-        host (str): The hostname or IP address to connect to. Defaults to "8.8.8.8".
-        port (int): The port number to connect to. Defaults to 53 (DNS).
-        timeout (int): The connection timeout duration in seconds. Defaults to 3.
-
-    Returns:
-        bool: True if the socket connection attempt is successful within the timeout,
-              False otherwise (indicating likely no internet connection or a firewall block).
-    """
+def check_internet_connection(host: str = "ims.gov.il", port: int = 443, timeout: int = 3) -> bool:
+    """Check TCP reachability of the IMS HTTPS endpoint used by both feeds."""
     try:
         with socket.create_connection((host, port), timeout=timeout):
             logger.debug("Internet connection check succeeded for %s:%s", host, port)

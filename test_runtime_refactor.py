@@ -567,3 +567,68 @@ def _city_payload(date: str) -> dict[str, Any]:
             },
         }
     }
+
+
+def test_forecast_retries_until_recovered_then_resumes_normal_interval(monkeypatch):
+    monkeypatch.setattr(config, "IMS_FORECAST_UPDATE_INTERVAL_MINUTES", 120)
+    app = _controller_for_status_tests()
+    app.running = True
+    app.headless = True
+    app.app_window = None
+    app.ims_forecast = Mock()
+    elapsed = 0
+    attempts = []
+    statuses = iter(("error", "offline", "ok", "ok"))
+
+    def wait(seconds):
+        nonlocal elapsed
+        elapsed += seconds
+        return elapsed <= 140 * 60
+
+    def fetch(force_refresh):
+        attempts.append((elapsed, force_refresh))
+        return {"api_status": next(statuses)}
+
+    app.ims_forecast.get_forecast.side_effect = fetch
+    with patch.object(app, "_sleep_until_stop", side_effect=wait), patch.object(
+        main_module.time, "monotonic", side_effect=lambda: elapsed
+    ):
+        app._initial_forecast_update()
+        app._forecast_update_loop()
+    assert attempts == [(0, False), (600, True), (1200, True), (8400, True)]
+
+
+def test_midnight_rebuilds_rows_from_cache_without_network(tmp_path, monkeypatch):
+    monkeypatch.setattr(config, "USE_MOCK_DATA", False)
+    app = _controller_for_status_tests()
+    app.running = True
+    app.app_window = Mock()
+    app.ims_forecast = IMSCityForecast(cache_path=tmp_path / "cache.json")
+    dates = ["2026-12-11", "2026-12-12", "2026-12-13", "2026-12-14"]
+    payload = _city_payload(dates[0])
+    payload["data"]["forecast_data"] = {
+        day: {"daily": {"maximum_temperature": "20"}} for day in dates
+    }
+    app.ims_forecast.cache.payload = payload
+    app._forecast_api_status = "offline"
+    app.time_service = Mock()
+    app.time_service.get_current_datetime.side_effect = [
+        ("23:59:59", "Friday"), ("00:00:00", "Saturday"), ("00:00:01", "Saturday")
+    ]
+    with patch("weather_display.services.ims_forecast.date") as clock, patch.object(
+        app.ims_forecast, "_request_payload"
+    ) as request:
+        clock.today.return_value = date(2026, 12, 12)
+        for _ in range(3):
+            app._update_time_and_date()
+    request.assert_not_called()
+    app.app_window.update_forecast.assert_called_once()
+    rows = app.app_window.update_forecast.call_args.args[0]["data"]
+    assert [row["date"] for row in rows] == dates[1:]
+    assert app._forecast_api_status == "offline"
+
+
+def test_connection_probe_uses_ims_https_port():
+    with patch.object(socket, "create_connection") as connect:
+        assert check_internet_connection()
+    connect.assert_called_once_with(("ims.gov.il", 443), timeout=3)
