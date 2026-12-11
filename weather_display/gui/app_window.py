@@ -4,7 +4,7 @@ import logging
 import tkinter as tk
 from typing import Dict, List, Any, Optional
 import os
-from datetime import datetime
+from datetime import date, datetime, timedelta
 from pathlib import Path
 
 from PIL import Image
@@ -30,7 +30,7 @@ ctk.set_appearance_mode("dark" if config.DARK_MODE else "light")
 
 
 class AppWindow(ctk.CTk):
-    """Fullscreen weather board with a clock, local observations and three forecast rows."""
+    """Fullscreen weather board with a clock, local observations and three forecast columns."""
 
     _enamel: Optional[EnamelSurface] = None
 
@@ -140,63 +140,48 @@ class AppWindow(ctk.CTk):
                 logger.warning("Using configured window size as last resort.")
 
     def _setup_layout(self):
-        """Lay out the board in proportions of the active kiosk window."""
+        """Place the clock between the readings and align the forecast by day."""
         mast = ctk.CTkFrame(self, fg_color="transparent")
-        mast.place(relx=.034, rely=.013, relwidth=.932, relheight=.073)
+        mast.place(relx=.036, rely=0, relwidth=.928, relheight=.088)
         station = config.IMS_STATION_NAME
         if station == "Hadera Port" and config.LANGUAGE == "ru":
             station = "Хадера · Порт"
-        self._label(mast, station.upper(), "station").place(relx=0, rely=.58, anchor="w")
+        self.station_label = self._label(mast, station.upper(), "station")
+        self.station_label.place(relx=0, rely=.5, anchor="w")
         with Image.open(Path(__file__).resolve().parents[1] / "assets/interference_waves.png") as image:
-            self.wave_image = ctk.CTkImage(light_image=image.copy(), size=(446, 56))
+            self.wave_image = ctk.CTkImage(light_image=Image.alpha_composite(image, image), size=(520, 66))
         wave = ctk.CTkLabel(mast, text="", image=self.wave_image)
-        wave.place(relx=1, rely=.5, anchor="e")
+        wave.place(relx=.5, rely=.5, anchor="center")
         self._board_labels.append((wave, "wave"))
+        self.status_label = None
+        if config.OPTIONAL_ELEMENTS.get("show_status_bar", True):
+            self.status_label = self._label(mast, get_translation("status_pending", config.LANGUAGE),
+                                            "status_indicator", "status_text", role="network")
+            self.status_label.place(relx=1, rely=.5, anchor="e")
+        self._rule(self).place(relx=.03, rely=.088, relwidth=.94)
 
-        for y in (.091, .515):
-            self._rule(self).place(relx=.034, rely=y, relwidth=.932)
-        self.time_date_frame = ctk.CTkFrame(self, fg_color="transparent")
-        self.time_date_frame.place(relx=.034, rely=.10, relwidth=.932, relheight=.405)
-        self.time_label = self._label(self.time_date_frame, "00:00", "time", "accent")
-        self.time_label.place(relx=0, rely=.5, anchor="w")
-        self._rule(self.time_date_frame).place(relx=.525, rely=.10, relheight=.8)
-        date_frame = ctk.CTkFrame(self.time_date_frame, fg_color="transparent")
-        date_frame.place(relx=.555, rely=.5, anchor="w")
-        self.weekday_label = self._label(date_frame, "", "weekday")
-        self.day_label = self._label(date_frame, "", "day_number")
-        self.month_year_label = self._label(date_frame, "", "month_year", "text_secondary")
-        for label in (self.weekday_label, self.day_label, self.month_year_label):
-            label.pack(anchor="w")
-
-        self.current_conditions_frame = ctk.CTkFrame(self, fg_color="transparent")
-        self.current_conditions_frame.place(relx=.034, rely=.728, relwidth=.399, anchor="w")
-        self.temp_title, self.temp_value = self._reading("temperature", "temp", "--°C", 0)
+        self.temp_title, self.temp_value = self._reading("temperature", "current_temp_value", "--°C", "cool", .132)
+        self._rule(self).place(relx=.253, rely=.17, relheight=.205)
+        self.time_label = self._label(self, "00:00", "time", "accent")
+        self.time_label.place(relx=.5, rely=.264, anchor="center")
         self.humidity_title = self.humidity_value = None
         if config.OPTIONAL_ELEMENTS.get("show_current_humidity", True):
-            self.humidity_title, self.humidity_value = self._reading("humidity", "humidity", "--%", 1)
+            self._rule(self).place(relx=.747, rely=.17, relheight=.205)
+            self.humidity_title, self.humidity_value = self._reading(
+                "humidity", "current_humidity_value", "--%", "humidity", .868)
 
-        self.forecast_frame = ctk.CTkFrame(self, fg_color="transparent")
-        self.forecast_frame.place(relx=.452, rely=.728, relwidth=.514, anchor="w")
-        self.forecast_frame.grid_columnconfigure(0, weight=1)
+        date_row = ctk.CTkFrame(self, fg_color="transparent")
+        date_row.place(relx=.5, rely=.467, relwidth=.9, anchor="center")
+        for column in (0, 2):
+            date_row.grid_columnconfigure(column, weight=1)
+            self._rule(date_row).grid(row=0, column=column, sticky="ew")
+        self.date_label = self._label(date_row, "", "date")
+        self.date_label.grid(row=0, column=1, padx=25)
         self._create_forecast_region()
-
-        self.status_bar_frame = None
-        if config.OPTIONAL_ELEMENTS.get("show_status_bar", True):
-            self.status_bar_frame = ctk.CTkFrame(self, fg_color="transparent")
-            self.status_bar_frame.place(relx=.034, rely=.975, relwidth=.932, anchor="sw")
-            self.status_bar_frame.grid_columnconfigure(0, weight=1)
-            self._rule(self.status_bar_frame).grid(row=0, column=0, columnspan=2,
-                                                   sticky="ew", pady=(0, 5))
-            pending = get_translation("status_pending", config.LANGUAGE)
-            self.network_status_label = self._label(self.status_bar_frame, pending, "status_indicator",
-                                                    role="network")
-            self.network_status_label.grid(row=1, column=0, sticky="w")
-            self.api_status_label = self._label(self.status_bar_frame, pending, "status_indicator")
-            self.api_status_label.grid(row=1, column=1, sticky="e")
 
     def _label(self, parent, text, font, color="text", role=None):
         widget = ctk.CTkLabel(parent, text=text, font=self._get_font(font), height=1, width=1,
-                              text_color=self._get_color(color), anchor="w", justify="left")
+                              text_color=self._get_color(color), anchor="center", justify="center")
         self._board_labels.append((widget, role or font))
         return widget
 
@@ -207,36 +192,39 @@ class AppWindow(ctk.CTk):
         self._board_rules.append(rule)
         return rule
 
-    def _reading(self, key, font_prefix, initial_value, column):
-        parent = self.current_conditions_frame
-        title = self._label(parent, get_translation(key, config.LANGUAGE),
-                            f"current_{font_prefix}_title", "text_secondary")
-        title.grid(row=0, column=column, sticky="sw", padx=(0, 12))
-        value = self._label(parent, initial_value, f"current_{font_prefix}_value")
-        value.grid(row=1, column=column, sticky="nw", padx=(0, 12))
-        parent.grid_columnconfigure(column, weight=1)
+    def _reading(self, key, font, initial_value, color, x):
+        title = self._label(self, get_translation(key, config.LANGUAGE), "reading_title")
+        title.place(relx=x, rely=.19, anchor="center")
+        value = self._label(self, initial_value, font, color)
+        value.place(relx=x, rely=.304, anchor="center")
         return title, value
 
     def _create_forecast_region(self):
         self._forecast_icon_size = config.FORECAST_ICON_SIZE
         self.forecast_day_frames: List[Dict[str, Any]] = []
         for index in range(3):
-            row = ctk.CTkFrame(self.forecast_frame, fg_color="transparent")
-            row.grid(row=index, column=0, sticky="nsew")
-            row.grid_columnconfigure(1, weight=1)
-            row.grid_rowconfigure((1, 2), weight=1)
+            left = .02 + .32 * index
             if index:
-                self._rule(row).grid(row=0, column=0, columnspan=3, sticky="ew")
-            day = self._label(row, "", "forecast_day")
-            day.grid(row=1, column=1, sticky="sw")
-            icon = self._label(row, "", "forecast_day")
-            icon.grid(row=1, column=0, rowspan=2, padx=(0, 5))
-            condition = self._label(row, "", "forecast_condition", "text_secondary")
-            condition.grid(row=2, column=1, sticky="nw")
-            temp = self._label(row, "", "forecast_temp")
-            temp.grid(row=1, column=2, rowspan=2, sticky="e")
-            self.forecast_day_frames.append(dict(frame=row, day=day, icon=icon,
-                                                 condition=condition, temp=temp))
+                self._rule(self).place(relx=left, rely=.57, relheight=.35)
+            column = ctk.CTkFrame(self, fg_color="transparent")
+            column.place(relx=left, rely=.517, relwidth=.32, relheight=.48)
+            icon_slot = ctk.CTkFrame(column, fg_color="transparent")
+            icon_slot.place(relx=.5, rely=.215, anchor="center")
+            icon = self._label(icon_slot, "", "forecast_day")
+            icon.grid(row=0, column=0)
+            day = self._label(column, "", "forecast_day")
+            day.place(relx=.5, rely=.466, anchor="center")
+            condition = self._label(column, "", "forecast_condition", "text_secondary")
+            condition.place(relx=.5, rely=.54, anchor="n")
+            temps = ctk.CTkFrame(column, fg_color="transparent")
+            temps.place(relx=.5, rely=.826, anchor="center")
+            high = self._label(temps, "", "forecast_temp")
+            slash = self._label(temps, "", "forecast_temp", "text_secondary")
+            low = self._label(temps, "", "forecast_temp", "cool")
+            for label in (high, slash, low):
+                label.pack(side="left")
+            self.forecast_day_frames.append(dict(frame=column, day=day, icon=icon,
+                                                 condition=condition, high=high, slash=slash, low=low))
 
     def _setup_bindings(self):
         """Sets up keyboard bindings."""
@@ -250,11 +238,28 @@ class AppWindow(ctk.CTk):
         if event.widget is not self:
             return
         scale = min(event.width / 1440, event.height / 810)
+        # Keep wide fallback fonts and three-digit readings inside their columns.
+        limits = {
+            "station": (self.station_label.cget("text"), .28),
+            "time": ("00:00", .444),
+            "current_temp_value": ("-12°C", .232),
+            "current_humidity_value": ("100%", .232),
+            "reading_title": (get_translation("stale_reading", config.LANGUAGE).capitalize()
+                              if config.LANGUAGE == "ru" else "Temperature", .228),
+            "forecast_day": (get_translation("monday", config.LANGUAGE), .30),
+            "forecast_condition": (get_translation("partly_cloudy", config.LANGUAGE), .293),
+            "status_indicator": (get_translation("forecast_offline", config.LANGUAGE), .25),
+        }
         for key, font in self._fonts.items():
             size = max(1, round(config.FONTS[key][1] * scale))
+            if key in limits:
+                sample, fraction = limits[key]
+                width = font.measure(sample)
+                if width:
+                    size = min(size, max(1, int(event.width * fraction * font.cget("size") / width)))
             if size != font.cget("size"):
                 font.configure(size=size)
-        wave_size = (max(1, round(446 * scale)), max(1, round(56 * scale)))
+        wave_size = (max(1, round(520 * scale)), max(1, round(66 * scale)))
         if self.wave_image.cget("size") != wave_size:
             self.wave_image.configure(size=wave_size)
         icon_width, icon_height = config.FORECAST_ICON_SIZE
@@ -265,12 +270,8 @@ class AppWindow(ctk.CTk):
             for card in self.forecast_day_frames:
                 if card.get("icon_code") is not None:
                     self._set_forecast_icon(card, card["icon_code"])
-        for index, card in enumerate(self.forecast_day_frames):
-            self.forecast_frame.grid_rowconfigure(index, minsize=max(1, round(90 * scale)))
-            card["condition"].configure(wraplength=max(1, int(event.width * .29)))
-        for title in (self.temp_title, self.humidity_title):
-            if title:
-                title.configure(wraplength=max(1, int(event.width * .17)))
+        for card in self.forecast_day_frames:
+            card["condition"].configure(wraplength=max(1, int(event.width * .30)))
 
     # --- Public Update Methods ---
 
@@ -291,35 +292,16 @@ class AppWindow(ctk.CTk):
              self.time_label.configure(text="Error")
 
     def update_date(self, date_str: str):
-        """Updates the weekday, large day and month, and year."""
+        """Show the localized date as a single centered line."""
         self._refresh_finish()
-        logger.debug(f"Updating date display with: {date_str}")
-        try:
-            parts = date_str.split(', ')
-            if len(parts) == 2:
-                weekday = parts[0]
-                date_parts = parts[1].split(' ')
-                if len(date_parts) == 3:
-                    day = date_parts[0].lstrip('0')
-                    month = date_parts[1]
-                    year = date_parts[2]
-                    self.weekday_label.configure(text=weekday)
-                    if config.LANGUAGE == "ru":
-                        month = month.lower()
-                    self.day_label.configure(text=f"{day} {month}")
-                    self.month_year_label.configure(text=year)
-                    return
-            # Fallback if parsing fails
-            logger.warning(f"Could not parse date string: '{date_str}'. Displaying raw.")
-            self.weekday_label.configure(text=date_str)
-            self.day_label.configure(text="")
-            self.month_year_label.configure(text="")
-        except Exception as e:
-            logger.error(f"Error updating date display for '{date_str}': {e}")
-            na_text = get_translation('not_available', config.LANGUAGE)
-            self.weekday_label.configure(text=na_text)
-            self.day_label.configure(text="")
-            self.month_year_label.configure(text="")
+        weekday, _, rest = date_str.partition(", ")
+        parts = rest.split()
+        if len(parts) == 3:
+            day, month, year = parts
+            if config.LANGUAGE == "ru":
+                month = month.lower()
+            date_str = f"{weekday} {day.lstrip('0')} {month} {year}"
+        self.date_label.configure(text=date_str)
 
     def update_current_weather(self, weather_result: Dict[str, Any]):
         """Updates the current weather display section."""
@@ -339,10 +321,10 @@ class AppWindow(ctk.CTk):
         stale_fields = weather_result.get("stale_fields", current_data if weather_result.get("stale") else ())
         for key, title in (("temperature", self.temp_title), ("humidity", self.humidity_title)):
             if title:
-                text = get_translation(key, config.LANGUAGE)
-                if key in stale_fields:
-                    text += f" ({get_translation('stale_reading', config.LANGUAGE)})"
-                title.configure(text=text)
+                stale = key in stale_fields
+                text = get_translation("stale_reading" if stale else key, config.LANGUAGE)
+                color = self._get_color("status_error_text" if stale else "text")
+                title.configure(text=text.capitalize(), text_color=color)
 
         # Update Temperature (Always shown)
         temp = current_data.get('temperature')
@@ -382,19 +364,24 @@ class AppWindow(ctk.CTk):
         forecast_data: List[Dict[str, Any]] = forecast_result.get('data', [])
         na_text = get_translation('not_available', config.LANGUAGE)
 
+        today = date.today()
+        relative_days = {
+            today.isoformat(): get_translation("today", config.LANGUAGE),
+            (today + timedelta(days=1)).isoformat(): get_translation("tomorrow", config.LANGUAGE),
+        }
         for i, day_widgets in enumerate(self.forecast_day_frames):
             if i < len(forecast_data):
                 day_data = forecast_data[i]
                 logger.debug(f"Updating forecast day {i+1} with data: {day_data}")
 
-                date_str = day_data.get('date')
+                date_str = day_data.get("date") or ""
                 max_temp = day_data.get('max_temp')
                 min_temp = day_data.get('min_temp')
                 condition = day_data.get('condition')
                 icon_code = day_data.get('icon_code')
 
                 # Update Day Name
-                day_name = get_day_name(date_str) if date_str else na_text
+                day_name = relative_days.get(date_str) or (get_day_name(date_str) if date_str else na_text)
                 day_widgets['day'].configure(text=day_name)
 
                 # Update Icon
@@ -404,97 +391,45 @@ class AppWindow(ctk.CTk):
                 translated_condition = translate_weather_condition(condition, config.LANGUAGE) if condition else na_text
                 day_widgets['condition'].configure(text=translated_condition)
 
-                # Update Temperature Range
-                temp_text = na_text
-                if max_temp is not None and min_temp is not None:
-                    temp_text = f"{int(round(max_temp))}° / {int(round(min_temp))}°"
-                elif max_temp is not None:
-                    temp_text = f"{int(round(max_temp))}° / --°"
-                elif min_temp is not None:
-                    temp_text = f"--° / {int(round(min_temp))}°"
-                day_widgets['temp'].configure(text=temp_text)
-
+                if max_temp is None and min_temp is None:
+                    high, slash, low = na_text, "", ""
+                else:
+                    high = f"{round(max_temp)}°" if max_temp is not None else "--°"
+                    slash = " / "
+                    low = f"{round(min_temp)}°" if min_temp is not None else "--°"
             else:
-                # No data for this frame, clear it
-                logger.debug(f"No forecast data available for day {i+1}. Clearing frame.")
-                day_widgets['day'].configure(text=na_text)
+                day_widgets["day"].configure(text=na_text)
                 self._set_forecast_icon(day_widgets, None)
-                day_widgets['condition'].configure(text="")
-                day_widgets['temp'].configure(text="")
+                day_widgets["condition"].configure(text="")
+                high = slash = low = ""
+            day_widgets["high"].configure(text=high)
+            day_widgets["slash"].configure(text=slash)
+            day_widgets["low"].configure(text=low)
 
-    def update_status_indicators(self, connection_status: bool, api_status: Optional[str], last_success_time: Optional[float]):
-        """
-        Updates the persistent status indicator labels for network and API status.
-
-        Args:
-            connection_status (bool): The current internet connection status.
-            api_status (Optional[str]): The status of the last relevant API call
-                                        ('ok', 'error', 'mock', 'offline', None).
-                                        None might indicate an initial state or IMS-only update.
-            last_success_time (Optional[float]): The timestamp (time.time()) of the
-                                                 last successful forecast API call.
-                                                 None if no successful call yet or if the
-                                                 update is only for IMS.
-        """
-        # Only proceed if status bar is enabled and widgets exist
-        if not self.status_bar_frame or not self.network_status_label or not self.api_status_label:
+    def update_status_indicators(self, connection_status: bool, api_status: Optional[str],
+                                 observation_time: Optional[float]):
+        """Show one status in the masthead, using the station's observation time."""
+        if self.status_label is None:
             return
         self._refresh_finish()
-
-        logger.debug(f"Updating status indicators: Connection={connection_status}, API Status='{api_status}', Last Success Time={last_success_time}")
-
-        # --- Update Network Status Label ---
-        network_label = get_translation('network_status', config.LANGUAGE)
-        api_label = get_translation('api_status', config.LANGUAGE)
-        ok_text = get_translation('status_ok', config.LANGUAGE)
-        offline_text = get_translation('status_offline', config.LANGUAGE)
-        error_text = get_translation('status_error', config.LANGUAGE)
-        mock_text = get_translation('status_mock', config.LANGUAGE)
-        pending_text = get_translation('status_pending', config.LANGUAGE)
-        network_text = f"{network_label}: {ok_text if connection_status else offline_text}"
-        network_color = self._get_color("status_ok_text") if connection_status else self._get_color("status_error_text")
-        self.network_status_label.configure(text=network_text, text_color=network_color)
-
-        # --- Update API Status Label ---
-        api_text = f"{api_label}: {pending_text}"
-        api_color = self._get_color("status_text") # Default color
-
-        # Format the last success time if available
-        success_time_str = "--:--"
-        if last_success_time:
-            try:
-                success_time_str = datetime.fromtimestamp(last_success_time).strftime('%H:%M')
-            except Exception as e:
-                logger.error(f"Error formatting last success timestamp {last_success_time}: {e}")
-                success_time_str = "??:??" # Indicate formatting error
-
-        # Determine API status text and color
-        if api_status == 'ok':
-            # If last_success_time is None, it might be an IMS 'ok' status
-            time_suffix = f" ({success_time_str})" if last_success_time else ""
-            api_text = f"{api_label}: {ok_text}{time_suffix}"
-            api_color = self._get_color("status_ok_text")
-        elif api_status == 'error':
-            api_text = f"{api_label}: {error_text} ({success_time_str})"
-            api_color = self._get_color("status_error_text")
-        elif api_status == 'mock':
-            api_text = f"{api_label}: {mock_text}"
-            api_color = self._get_color("status_text") # Neutral color
-        elif api_status == 'offline':
-             api_text = f"{api_label}: {offline_text} ({success_time_str})"
-             api_color = self._get_color("status_error_text")
-        elif api_status is None and last_success_time is None:
-             api_text = f"{api_label}: {pending_text}"
-             api_color = self._get_color("status_text")
-        elif api_status is None and last_success_time is not None:
-             api_text = f"{api_label}: {ok_text} ({success_time_str})"
-             api_color = self._get_color("status_ok_text")
+        color = "status_error_text"
+        if api_status == "mock":
+            key, color = "status_mock", "status_text"
+        elif not connection_status:
+            key = "status_offline"
+        elif api_status == "offline":
+            key = "forecast_offline"
+        elif api_status == "error":
+            key = "data_error"
+        elif observation_time is None:
+            key, color = "status_pending", "status_text"
         else:
-             # Catch any unexpected api_status values
-             api_text = f"{api_label}: {api_status} ({success_time_str})"
-             api_color = self._get_color("status_text")
-
-        self.api_status_label.configure(text=api_text, text_color=api_color)
+            key, color = "updated_at", "status_ok_text"
+        text = get_translation(key, config.LANGUAGE)
+        if observation_time is not None and key in ("updated_at", "status_offline"):
+            text += " · " if key == "status_offline" else " "
+            text += datetime.fromtimestamp(observation_time).strftime("%H:%M")
+        self.status_label.configure(text=text, text_color=self._get_color(color))
 
     def exit_fullscreen(self, event=None):
         """Callback to exit fullscreen mode."""

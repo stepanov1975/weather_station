@@ -65,6 +65,11 @@ TRANSLATIONS: Dict[str, Dict[str, str]] = {
         'status_error': 'Error',
         'status_mock': 'Mock',
         'status_pending': 'Pending',
+        'today': 'Today',
+        'tomorrow': 'Tomorrow',
+        'updated_at': 'Updated at',
+        'data_error': 'Data unavailable',
+        'forecast_offline': 'Forecast offline',
 
         # Day Names (Full) - Used by date formatting functions
         'monday': 'Monday',
@@ -167,6 +172,11 @@ TRANSLATIONS: Dict[str, Dict[str, str]] = {
         'status_error': 'Ошибка',
         'status_mock': 'Тест',
         'status_pending': 'Ожидание',
+        'today': 'Сегодня',
+        'tomorrow': 'Завтра',
+        'updated_at': 'Обновлено в',
+        'data_error': 'Ошибка данных',
+        'forecast_offline': 'Прогноз недоступен',
 
         # Day Names (Full)
         'monday': 'Понедельник',

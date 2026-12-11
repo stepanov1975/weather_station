@@ -207,9 +207,7 @@ class WeatherDisplayApp:
         # delaying GUI startup.
         self.last_connection_status = False
 
-        # Store the timestamp of the last successful IMS city forecast call
-        self.last_forecast_success_time: Optional[float] = None
-        logger.debug("Initialized last_forecast_success_time storage.")
+        self.last_observation_time: Optional[float] = None
 
         logger.info("Weather Display application initialization complete.")
 
@@ -569,7 +567,7 @@ class WeatherDisplayApp:
                 self.app_window.update_status_indicators(
                     self.last_connection_status,
                     self._combined_api_status(),
-                    self.last_forecast_success_time,
+                    self.last_observation_time,
                 )
 
         self.app_window.after(0, update_status_indicators)
@@ -689,6 +687,7 @@ class WeatherDisplayApp:
                     if stale:
                         logger.warning("IMS observation timestamp is stale or unusable: %s", observation_time)
                     if len(current_weather_data) == 2 and not stale:
+                        self.last_observation_time = observed_at.timestamp()
                         api_status = 'ok'
                 else:
                     logger.error("Failed to fetch data from IMS service.")
@@ -766,15 +765,8 @@ class WeatherDisplayApp:
             forecast_result = self.ims_forecast.get_forecast(force_refresh=force_refresh)
             forecast_api_status = forecast_result.get('api_status', 'error')
             final_conn_status = forecast_result.get('connection_status')
-            cache_timestamp = forecast_result.get('cache_timestamp')
-
-            if isinstance(cache_timestamp, (int, float)):
-                self.last_forecast_success_time = float(cache_timestamp)
-
             if forecast_api_status == 'ok':
                 final_api_status = 'ok'
-                if cache_timestamp is None and not forecast_result.get('cache_hit'):
-                    self.last_forecast_success_time = time.time()
             elif forecast_api_status == 'mock':
                 final_api_status = 'mock'
             elif forecast_api_status == 'offline':

@@ -100,7 +100,7 @@ def _controller_for_status_tests() -> WeatherDisplayApp:
     app = object.__new__(WeatherDisplayApp)
     app.app_window = cast(Any, _FakeWindow())
     app.last_connection_status = True
-    app.last_forecast_success_time = 123.0
+    app.last_observation_time = 123.0
     app._current_api_status = None
     app._forecast_api_status = None
     app._status_lock = threading.Lock()

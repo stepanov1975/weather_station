@@ -50,19 +50,20 @@ def _headless_controller() -> main_module.WeatherDisplayApp:
     app._current_api_status = None
     app._forecast_api_status = None
     app.last_connection_status = True
-    app.last_forecast_success_time = None
+    app.last_observation_time = None
     app.app_window = _RecordingWindow()
     return app
 
 
 def test_controller_updates_gui_from_successful_current_weather_fetch() -> None:
     app = _headless_controller()
+    observed_at = datetime.now(timezone.utc)
     app.ims_weather = SimpleNamespace(
         fetch_data=Mock(return_value=True),
         get_all_measurements=Mock(
             return_value={"TD": {"value": "27.6"}, "RH": {"value": "61"}}
         ),
-        get_observation_time=Mock(return_value={"raw": datetime.now(timezone.utc).isoformat()}),
+        get_observation_time=Mock(return_value={"raw": observed_at.isoformat()}),
     )
 
     with patch("weather_display.main.config.USE_MOCK_DATA", False):
@@ -77,7 +78,7 @@ def test_controller_updates_gui_from_successful_current_weather_fetch() -> None:
             "stale_fields": [],
         }
     ]
-    assert app.app_window.statuses[-1][:2] == (True, "ok")
+    assert app.app_window.statuses[-1] == (True, "ok", observed_at.timestamp())
 
 
 def test_controller_keeps_last_current_weather_after_fetch_failure() -> None:
@@ -201,35 +202,27 @@ def test_controller_keeps_valid_values_when_observations_are_partial(
 
 
 @pytest.mark.parametrize(
-    ("api_status", "cache_hit", "expected_status", "sets_timestamp"),
-    [
-        ("ok", False, "ok", True),
-        ("mock", False, "mock", False),
-        ("offline", False, "offline", False),
-        ("error", False, "error", False),
-    ],
+    "api_status", ["ok", "mock", "offline", "error"],
 )
-def test_controller_publishes_each_forecast_result_status(
-    api_status: str, cache_hit: bool, expected_status: str, sets_timestamp: bool
-) -> None:
+def test_controller_publishes_forecast_status_without_changing_observation_time(api_status: str) -> None:
     app = _headless_controller()
+    app.last_observation_time = 321.0
     app.ims_forecast = SimpleNamespace(
         get_forecast=Mock(
             return_value={
                 "api_status": api_status,
                 "connection_status": api_status != "offline",
-                "cache_hit": cache_hit,
+                "cache_timestamp": 123.0,
                 "data": [{"date": "2026-07-10"}],
             }
         )
     )
 
-    with patch("weather_display.main.time.time", return_value=123.0):
-        app._update_forecast_data()
+    app._update_forecast_data()
 
-    assert app._forecast_api_status == expected_status
+    assert app._forecast_api_status == api_status
     assert app.app_window.forecasts[0]["api_status"] == api_status
-    assert (app.last_forecast_success_time == 123.0) is sets_timestamp
+    assert app.app_window.statuses[-1] == (True, api_status, 321.0)
 
 
 def test_controller_skips_updates_without_initialized_clients() -> None:
@@ -327,7 +320,7 @@ def test_list_all_stations_returns_empty_for_missing_local_file(tmp_path: Path) 
     ) == {}
 
 
-def test_window_reports_widget_and_timestamp_errors_without_gui() -> None:
+def test_window_reports_widget_and_data_errors_without_gui() -> None:
     class FailingOnceWidget:
         def __init__(self) -> None:
             self.calls = 0
@@ -339,24 +332,15 @@ def test_window_reports_widget_and_timestamp_errors_without_gui() -> None:
 
     window = object.__new__(AppWindow)
     window.time_label = FailingOnceWidget()
-    window.weekday_label = FailingOnceWidget()
-    window.day_label = Mock()
-    window.month_year_label = Mock()
-    window.status_bar_frame = object()
-    window.network_status_label = Mock()
-    window.api_status_label = Mock()
+    window.status_label = Mock()
     window._get_color = Mock(return_value="color")
 
     window.update_time("08:09")
-    window.update_date("Friday, 10 July 2026")
-    with (
-        patch("weather_display.gui.app_window.config.LANGUAGE", "en"),
-        patch("weather_display.gui.app_window.datetime") as mock_datetime,
-    ):
-        mock_datetime.fromtimestamp.side_effect = ValueError("bad")
-        window.update_status_indicators(True, "error", 1.0)
+    assert window.time_label.calls == 2
+    with patch("weather_display.gui.app_window.config.LANGUAGE", "en"):
+        window.update_status_indicators(True, "error", None)
 
-    assert window.api_status_label.configure.call_args.kwargs["text"] == "API: Error (??:??)"
+    assert window.status_label.configure.call_args.kwargs["text"] == "Data unavailable"
 
 
 def test_exit_fullscreen_invokes_window_operations_headlessly() -> None:
@@ -412,7 +396,7 @@ def test_app_window_builds_its_widget_tree_with_headless_toolkit() -> None:
         window = AppWindow()
 
     assert len(window.forecast_day_frames) == 3
-    assert window.status_bar_frame is not None
+    assert window.status_label is not None
     assert window.humidity_value is not None
 
 
@@ -525,7 +509,7 @@ def test_controller_forecast_handles_headless_cache_and_errors() -> None:
         )
     )
     app._update_forecast_data(force_refresh=False)
-    assert app.last_forecast_success_time == 456.0
+    assert app.last_observation_time is None
 
     app.ims_forecast.get_forecast.side_effect = RuntimeError("offline")
     app._update_forecast_data()

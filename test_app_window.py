@@ -1,6 +1,7 @@
 """Headless rendering tests for the application window."""
 
 import os
+from datetime import date, timedelta
 from unittest.mock import Mock, patch
 
 import pytest
@@ -32,7 +33,9 @@ def _forecast_day_frames() -> list[dict[str, _Widget]]:
             "day": _Widget(),
             "icon": _Widget(),
             "condition": _Widget(),
-            "temp": _Widget(),
+            "high": _Widget(),
+            "slash": _Widget(),
+            "low": _Widget(),
         }
         for _ in range(3)
     ]
@@ -41,9 +44,7 @@ def _forecast_day_frames() -> list[dict[str, _Widget]]:
 def _window_with_labels() -> AppWindow:
     window = object.__new__(AppWindow)
     window.time_label = _Widget()
-    window.weekday_label = _Widget()
-    window.day_label = _Widget()
-    window.month_year_label = _Widget()
+    window.date_label = _Widget()
     window.temp_title = _Widget()
     window.humidity_title = _Widget()
     window.temp_value = _Widget()
@@ -51,24 +52,21 @@ def _window_with_labels() -> AppWindow:
     window.forecast_day_frames = _forecast_day_frames()
     window._forecast_icon_size = config.FORECAST_ICON_SIZE
     window.icon_handler = Mock()
-    window.status_bar_frame = object()
-    window.network_status_label = _Widget()
-    window.api_status_label = _Widget()
+    window.status_label = _Widget()
     window._get_color = Mock(side_effect=lambda key: f"{key}-color")
     return window
 
 
-def test_update_time_and_date_split_values_on_headless_window() -> None:
+def test_update_time_and_single_line_date_on_headless_window() -> None:
     window = _window_with_labels()
     window.update_time("08:09:10")
     with patch.object(config, "LANGUAGE", "en"):
         window.update_date("Friday, 04 July 2026")
     assert window.time_label.values["text"] == "08:09"
-    assert window.day_label.values["text"] == "4 July"
-    assert window.month_year_label.values["text"] == "2026"
+    assert window.date_label.values["text"] == "Friday 4 July 2026"
     with patch.object(config, "LANGUAGE", "ru"):
         window.update_date("Четверг, 19 Ноября 2026")
-    assert window.day_label.values["text"] == "19 ноября"
+    assert window.date_label.values["text"] == "Четверг 19 ноября 2026"
 
 
 def test_update_time_and_date_fall_back_to_raw_values_on_malformed_input() -> None:
@@ -78,9 +76,7 @@ def test_update_time_and_date_fall_back_to_raw_values_on_malformed_input() -> No
     window.update_date("not a date")
 
     assert window.time_label.values["text"] == "not-a-time"
-    assert window.weekday_label.values["text"] == "not a date"
-    assert window.day_label.values["text"] == ""
-    assert window.month_year_label.values["text"] == ""
+    assert window.date_label.values["text"] == "not a date"
 
 
 def test_update_current_weather_keeps_existing_values_when_data_is_empty() -> None:
@@ -104,7 +100,7 @@ def test_update_forecast_displays_loaded_icon() -> None:
             {
                 "data": [
                     {
-                        "date": "2026-07-04",
+                        "date": (date.today() + timedelta(days=2)).isoformat(),
                         "max_temp": 28.2,
                         "min_temp": 19.6,
                         "condition": "Clear",
@@ -117,8 +113,23 @@ def test_update_forecast_displays_loaded_icon() -> None:
     first_day = window.forecast_day_frames[0]
     assert first_day["day"].values["text"] == "Saturday"
     assert first_day["icon"].values == {"image": icon, "text": ""}
-    assert first_day["temp"].values["text"] == "28° / 20°"
+    assert first_day["high"].values["text"] == "28°"
+    assert first_day["low"].values["text"] == "20°"
     window.icon_handler.load_icon.assert_called_once_with(1, config.FORECAST_ICON_SIZE)
+
+
+def test_forecast_labels_follow_dates_even_when_today_is_missing() -> None:
+    window = _window_with_labels()
+    today = date.today()
+    days = [{"date": (today + timedelta(days=i)).isoformat()} for i in range(2)]
+    with patch.object(config, "LANGUAGE", "ru"):
+        window.update_forecast({"data": days})
+        first, second, _ = window.forecast_day_frames
+        assert first["day"].values["text"] == "Сегодня"
+        assert second["day"].values["text"] == "Завтра"
+    with patch.object(config, "LANGUAGE", "en"):
+        window.update_forecast({"data": days[1:]})
+        assert first["day"].values["text"] == "Tomorrow"
 
 
 def test_update_forecast_hides_missing_icon_and_restores_valid_icon() -> None:
@@ -152,7 +163,8 @@ def test_update_forecast_displays_each_temperature_range(
 
     not_available = get_translation("not_available", config.LANGUAGE)
     expected_text = expected if expected is not None else not_available
-    assert window.forecast_day_frames[0]["temp"].values["text"] == expected_text
+    card = window.forecast_day_frames[0]
+    assert "".join(card[key].values["text"] for key in ("high", "slash", "low")) == expected_text
 
 
 def test_update_forecast_clears_frames_without_forecast_data() -> None:
@@ -165,70 +177,40 @@ def test_update_forecast_clears_frames_without_forecast_data() -> None:
         assert forecast_day["day"].values["text"] == not_available
         assert not forecast_day["icon"].visible
         assert forecast_day["condition"].values["text"] == ""
-        assert forecast_day["temp"].values["text"] == ""
+        assert all(forecast_day[k].values["text"] == "" for k in ("high", "slash", "low"))
 
 
 @pytest.mark.parametrize(
-    (
-        "connection_status",
-        "api_status",
-        "last_success_time",
-        "expected_network",
-        "expected_api",
-    ),
+    ("language", "connected", "status", "timestamp", "expected"),
     [
-        (True, "ok", 1.0, "Network: OK", "API: OK (08:09)"),
-        (False, "error", 1.0, "Network: Offline", "API: Error (08:09)"),
-        (True, "mock", 1.0, "Network: OK", "API: Mock"),
-        (False, "offline", 1.0, "Network: Offline", "API: Offline (08:09)"),
-        (True, None, 1.0, "Network: OK", "API: OK (08:09)"),
-        (True, "unknown", 1.0, "Network: OK", "API: unknown (08:09)"),
-        (True, "ok", None, "Network: OK", "API: OK"),
-        (True, None, None, "Network: OK", "API: Pending"),
+        ("en", True, "ok", 1.0, "Updated at 08:09"),
+        ("ru", True, "ok", 1.0, "Обновлено в 08:09"),
+        ("en", False, "error", 1.0, "Offline · 08:09"),
+        ("ru", False, "offline", None, "Офлайн"),
+        ("en", True, "mock", None, "Mock"),
+        ("en", True, "offline", 1.0, "Forecast offline"),
+        ("en", True, "error", 1.0, "Data unavailable"),
+        ("en", True, "ok", None, "Pending"),
+        ("en", True, None, None, "Pending"),
     ],
 )
-def test_update_status_indicators_formats_api_statuses(
-    connection_status: bool,
-    api_status: str | None,
-    last_success_time: float | None,
-    expected_network: str,
-    expected_api: str,
-) -> None:
+def test_masthead_status(language, connected, status, timestamp, expected) -> None:
     window = _window_with_labels()
-
     with (
-        patch("weather_display.gui.app_window.config.LANGUAGE", "en"),
+        patch.object(config, "LANGUAGE", language),
         patch("weather_display.gui.app_window.datetime") as mock_datetime,
     ):
         mock_datetime.fromtimestamp.return_value.strftime.return_value = "08:09"
-        window.update_status_indicators(connection_status, api_status, last_success_time)
+        window.update_status_indicators(connected, status, timestamp)
 
-    assert window.network_status_label.values["text"] == expected_network
-    assert window.api_status_label.values["text"] == expected_api
+    assert window.status_label.values["text"] == expected
 
 
-def test_update_status_indicators_localizes_russian_text() -> None:
+def test_update_status_indicators_skips_disabled_status() -> None:
     window = _window_with_labels()
-
-    with (
-        patch("weather_display.gui.app_window.config.LANGUAGE", "ru"),
-        patch("weather_display.gui.app_window.datetime") as mock_datetime,
-    ):
-        mock_datetime.fromtimestamp.return_value.strftime.return_value = "08:09"
-        window.update_status_indicators(False, "error", 1.0)
-
-    assert window.network_status_label.values["text"] == "Сеть: Офлайн"
-    assert window.api_status_label.values["text"] == "API: Ошибка (08:09)"
-
-
-def test_update_status_indicators_leaves_widgets_unchanged_when_bar_is_disabled() -> None:
-    window = _window_with_labels()
-    window.status_bar_frame = None
-
+    window.status_label = None
     window.update_status_indicators(True, "ok", 1.0)
-
-    assert window.network_status_label.values == {}
-    assert window.api_status_label.values == {}
+    window._get_color.assert_not_called()
 
 
 def test_apply_fullscreen_falls_back_to_screen_geometry() -> None:
@@ -260,7 +242,7 @@ def test_apply_fullscreen_uses_configured_size_when_fallback_fails() -> None:
 
 def test_stale_readings_are_marked_individually_and_recover() -> None:
     window = _window_with_labels()
-    window.status_bar_frame = None
+    window.status_label = None
     data = {"temperature": 27, "humidity": 60}
     with patch.object(config, "LANGUAGE", "en"):
         window.update_current_weather({"data": data, "stale": True, "stale_fields": ["humidity"]})
@@ -287,29 +269,31 @@ def test_forecast_and_readings_fit_after_window_resize(monkeypatch) -> None:
         for size in ("1440x810", "800x480", "1920x1080"):
             window.geometry(f"{size}+8000+8000")
             window.update()
-            header = window.time_date_frame
-            forecast = window.forecast_frame
-            readings = window.current_conditions_frame
             scale = min(window.winfo_width() / 1440, window.winfo_height() / 810)
-            assert card["frame"].winfo_height() >= round(90 * scale)
-            assert card["icon"].winfo_height() >= round(82 * scale)
-            assert card["day"].winfo_rootx() == card["condition"].winfo_rootx()
             surface = window._enamel
             clock_layers = surface.find_withtag(surface.widget_tag(window.time_label))
             assert len(clock_layers) > 1
             assert surface.itemcget(clock_layers[-1], "text") == "22:08"
             assert surface.itemcget(clock_layers[-1], "fill") == config.ACTIVE_COLORS["accent"]
-            for index, forecast_row in enumerate(window.forecast_day_frames):
-                assert bool(forecast_row["frame"].grid_slaves(row=0)) == bool(index)
-                assert surface.find_withtag(surface.widget_tag(forecast_row["icon"]))
-            assert window.time_label.winfo_rootx() + window.time_label.winfo_width() <= window.day_label.winfo_rootx()
-            assert header.winfo_rooty() + header.winfo_height() <= forecast.winfo_rooty()
-            assert readings.winfo_rootx() + readings.winfo_width() <= forecast.winfo_rootx()
-            assert forecast.winfo_rooty() + forecast.winfo_height() <= window.status_bar_frame.winfo_rooty()
-            for widget in (window.time_label, window.weekday_label, window.day_label,
-                           window.month_year_label, window.temp_title, window.temp_value,
-                           window.humidity_title, window.humidity_value,
-                           card["day"], card["condition"], card["icon"], card["temp"]):
+            center = window.time_label.winfo_x() + window.time_label.winfo_width() / 2
+            assert abs(center - window.winfo_width() / 2) <= 1
+            assert window.temp_value.winfo_x() + window.temp_value.winfo_width() < window.time_label.winfo_x()
+            assert window.time_label.winfo_x() + window.time_label.winfo_width() < window.humidity_value.winfo_x()
+            for index, column in enumerate(window.forecast_day_frames):
+                frame = column["frame"]
+                assert frame.winfo_y() > window.date_label.winfo_rooty() - window.winfo_rooty()
+                assert abs(frame.winfo_x() - (.02 + .32 * index) * window.winfo_width()) <= 1
+                assert column["icon"].winfo_height() >= round(150 * scale)
+                icon = surface.find_withtag(surface.widget_tag(column["icon"]))[-1]
+                left, top, right, bottom = surface.bbox(icon)
+                assert abs((left + right) / 2 - (frame.winfo_x() + frame.winfo_width() / 2)) < 8 * scale
+                assert top >= frame.winfo_y() - 6 * scale
+                assert bottom < frame.winfo_y() + column["day"].winfo_y() + 32 * scale
+                assert column["condition"].winfo_height() <= 90 * scale + 2
+                assert column["high"].cget("text_color") != column["low"].cget("text_color")
+            for widget in (window.time_label, window.date_label, window.station_label, window.status_label,
+                           window.temp_title, window.temp_value, window.humidity_title, window.humidity_value,
+                           card["day"], card["condition"], card["icon"], card["high"], card["low"]):
                 label = widget._label
                 left, top = label.winfo_rootx(), label.winfo_rooty()
                 right, bottom = left + label.winfo_width(), top + label.winfo_height()
@@ -332,7 +316,7 @@ def test_forecast_and_readings_fit_after_window_resize(monkeypatch) -> None:
         window.update_status_indicators(False, "offline", None)
         window.update_time("23:41")
         window.update()
-        status_face = surface.find_withtag(surface.widget_tag(window.api_status_label))[-1]
+        status_face = surface.find_withtag(surface.widget_tag(window.status_label))[-1]
         assert surface.itemcget(status_face, "fill") == config.ACTIVE_COLORS["status_error_text"]
         assert surface.itemcget(surface.find_withtag(surface.widget_tag(window.time_label))[-1], "text") == "23:41"
     finally:

@@ -80,13 +80,15 @@ COLOR_THEME = {
     "secondary": ("green", "#2CC985", "#2FA572"), # Example secondary color
     "background": ("gray", "#E5E5E5", "#102722"), # Main window background
     "frame_background": ("gray", "#DBDBDB", "#2B2B2B"), # Frame background
-    "text": ("black", "#101010", "#F4F3EB"), # Default text color
-    "text_secondary": ("gray", "#606060", "#D5E3D7"), # Less prominent text
-    "accent": ("mint", "#205F48", "#C9EDD5"),
-    "divider": ("green", "#90A59A", "#4A6961"),
+    "text": ("black", "#101010", "#FFF4D9"), # Default text color
+    "text_secondary": ("gray", "#606060", "#BAEDC8"), # Less prominent text
+    "accent": ("mint", "#205F48", "#C0FFCF"),
+    "cool": ("blue", "#115175", "#A7E9FF"),
+    "humidity": ("amber", "#784B00", "#FFE889"),
+    "divider": ("green", "#90A59A", "#90C5AA"),
     "status_text": ("white", "#303030", "#FFFFFF"), # Default/fallback status text color
     # Specific Status Text Colors (used by AppWindow.update_status_indicators)
-    "status_ok_text": ("green", "#00584D", "#B8DBC0"),      # Greenish for OK
+    "status_ok_text": ("green", "#00584D", "#A6F9B8"),      # Greenish for OK
     "status_error_text": ("red", "#9B2420", "#E57373"),   # Reddish for Error/Offline
 }
 
@@ -95,28 +97,25 @@ ACTIVE_COLORS = {name: colors[2] if DARK_MODE else colors[1] for name, colors in
 
 # --- Fonts ---
 # Default font family used if a specific element doesn't define its own.
-DEFAULT_FONT_FAMILY = "Helvetica"
+DEFAULT_FONT_FAMILY = "Piboto Condensed"
 
 # Font configurations for different UI elements.
 # Format: (Family, Size, Weight) - Weight can be "normal" or "bold".
 # Use DEFAULT_FONT_FAMILY if family is None.
 FONTS = {
-    "station": (None, 22, "bold"),
-    "time": (None, 252, "bold"),
-    "weekday": (None, 46, "normal"),
-    "day_number": (None, 86, "bold"),
-    "month_year": (None, 40, "normal"),
-    "current_temp_value": (None, 108, "bold"),
-    "current_temp_title": (None, 26, "normal"),
-    "current_humidity_value": (None, 84, "bold"),
-    "current_humidity_title": (None, 26, "normal"),
-    "forecast_day": (None, 35, "bold"),
-    "forecast_condition": (None, 27, "normal"),
-    "forecast_temp": (None, 34, "normal"),
-    "status_indicator": (None, 19, "normal"),
+    "station": (None, 36, "bold"),
+    "time": (None, 275, "bold"),
+    "date": (None, 49, "bold"),
+    "current_temp_value": (None, 141, "bold"),
+    "current_humidity_value": (None, 154, "bold"),
+    "reading_title": (None, 40, "bold"),
+    "forecast_day": (None, 48, "bold"),
+    "forecast_condition": (None, 32, "normal"),
+    "forecast_temp": (None, 59, "bold"),
+    "status_indicator": (None, 31, "normal"),
 }
 
-FORECAST_ICON_SIZE = (140, 84)
+FORECAST_ICON_SIZE = (264, 158)
 
 # --- Optional Elements ---
 # Flags to control the visibility of certain UI components.
